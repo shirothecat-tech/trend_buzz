@@ -1,7 +1,9 @@
 import os
 import json
 import time
+import random
 import re
+from datetime import datetime
 import requests
 import feedparser
 from bs4 import BeautifulSoup
@@ -13,6 +15,7 @@ from youtube_transcript_api import YouTubeTranscriptApi
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 THREADS_USER_ID = os.getenv("THREADS_USER_ID", "")
 THREADS_ACCESS_TOKEN = os.getenv("THREADS_ACCESS_TOKEN", "")
+HISTORY_FILE = "posted_videos.json"
 
 YOUTUBE_CHANNEL_RSS = [
     ("CNBC Indonesia TV", "https://www.youtube.com/feeds/videos.xml?channel_id=UCGNHdKtQBaw9RI4sdbr-e0w"),
@@ -29,21 +32,59 @@ FALLBACK_NEWS_RSS = [
 ]
 
 
+def muat_riwayat_video():
+    """Membaca daftar video_id yang sudah pernah diposting dari posted_videos.json."""
+    if os.path.exists(HISTORY_FILE):
+        try:
+            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[WARNING] Gagal membaca {HISTORY_FILE}: {e}")
+    return []
+
+
+def simpan_riwayat_video(info_video):
+    """Menyimpan video yang baru saja terbit ke posted_videos.json agar tidak pernah diulang."""
+    riwayat = muat_riwayat_video()
+    riwayat.append({
+        "vid": info_video["vid"],
+        "kanal": info_video["kanal"],
+        "judul": info_video["judul"],
+        "posted_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    })
+    # Simpan maksimal 500 riwayat terakhir agar file tetap ringan
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(riwayat[-500:], f, indent=2, ensure_ascii=False)
+    print(f"[OK] Video ID {info_video['vid']} dicatat ke {HISTORY_FILE}.")
+
+
 def ambil_materi_dari_youtube_rss():
     """
-    Mengambil video terbaru dari RSS resmi kanal YouTube finansial
-    beserta metadata lengkap (kanal, judul, URL video) untuk transparansi sumber.
+    Mengambil video terbaru dari RSS kanal YouTube finansial yang BELUM PERNAH diposting.
     """
+    riwayat = muat_riwayat_video()
+    sudah_diposting = {item["vid"] for item in riwayat}
+    print(f"[INFO] Total video dalam arsip anti-duplikat: {len(sudah_diposting)} video.")
+
+    # Acak urutan kanal setiap hari agar konten @rimbapips bervariasi antar kreator
+    daftar_kanal = YOUTUBE_CHANNEL_RSS.copy()
+    random.shuffle(daftar_kanal)
+
     kandidat_video = []
-    for nama_kanal, rss_url in YOUTUBE_CHANNEL_RSS:
+    for nama_kanal, rss_url in daftar_kanal:
         try:
             feed = feedparser.parse(rss_url)
-            for entry in feed.entries[:2]:
+            for entry in feed.entries[:3]:
                 vid = entry.get("yt_videoid", "")
                 judul = entry.get("title", "")
                 deskripsi = entry.get("summary", "")
                 link_video = entry.get("link", f"https://www.youtube.com/watch?v={vid}")
-                if vid and judul:
+
+                # Lewati jika video sudah pernah diposting sebelumnya
+                if not vid or vid in sudah_diposting:
+                    continue
+
+                if judul:
                     kandidat_video.append({
                         "kanal": nama_kanal,
                         "vid": vid,
@@ -54,25 +95,27 @@ def ambil_materi_dari_youtube_rss():
         except Exception as e:
             print(f"[WARNING] Gagal baca RSS YouTube {nama_kanal}: {e}")
 
+    if not kandidat_video:
+        print("[INFO] Semua video terbaru dari RSS sudah pernah diposting.")
+        return None, None
+
     ytt_api = YouTubeTranscriptApi()
     for item in kandidat_video:
         try:
             fetched = ytt_api.fetch(item["vid"], languages=["id", "en"])
             teks_transkrip = " ".join([snippet.text for snippet in fetched])
             if len(teks_transkrip) > 600:
-                print(f"[OK] Transkrip YouTube berhasil ditarik: {item['judul']} ({item['kanal']})")
+                print(f"[OK] Transkrip YouTube baru berhasil ditarik: {item['judul']} ({item['kanal']})")
                 materi = f"JUDUL VIDEO ({item['kanal']}): {item['judul']}\n\nTRANSKRIP:\n{teks_transkrip[:11000]}"
                 return item, materi
         except Exception as e:
             print(f"[INFO] Transkrip dilewati untuk {item['vid']}: {type(e).__name__}")
             continue
 
-    if kandidat_video:
-        pilihan = kandidat_video[0]
-        materi = f"TOPIK VIDEO ({pilihan['kanal']}): {pilihan['judul']}\nRINGKASAN VIDEO: {pilihan['deskripsi']}"
-        return pilihan, materi
-
-    return None, None
+    # Fallback jika transkrip diblokir IP GitHub: pilih kandidat baru pertama yang belum pernah tayang
+    pilihan = kandidat_video[0]
+    materi = f"TOPIK VIDEO ({pilihan['kanal']}): {pilihan['judul']}\nRINGKASAN VIDEO: {pilihan['deskripsi']}"
+    return pilihan, materi
 
 
 def ambil_konteks_berita_pasar():
@@ -162,6 +205,7 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
 def posting_utas_ke_threads(daftar_post):
     base_url = "https://graph.threads.net/v1.0/" + THREADS_USER_ID
     parent_id = None
+    sukses_semua = True
 
     for idx, teks in enumerate(daftar_post, 1):
         teks_aman = teks[:495]
@@ -178,6 +222,7 @@ def posting_utas_ke_threads(daftar_post):
 
         if not container_id:
             print(f"[ERROR Threads Create Post {idx}]: {res_create}")
+            sukses_semua = False
             break
 
         time.sleep(5)
@@ -194,7 +239,10 @@ def posting_utas_ke_threads(daftar_post):
             parent_id = published_id
         else:
             print(f"[ERROR Threads Publish Post {idx}]: {res_publish}")
+            sukses_semua = False
             break
+
+    return sukses_semua
 
 
 def jalankan_mesin_threads():
@@ -206,7 +254,11 @@ def jalankan_mesin_threads():
         topik = "Update Pasar Saham, Emas & Makroekonomi Hari Ini"
         nama_kanal = "Riset Pasar Harian"
         materi_gabungan = berita_pasar
-        post_sumber = f"📚 Sumber & Referensi:\nRingkasan sentimen pasar harian dari {daftar_media_berita}.\n\nDisclaimer: Konten ini bersifat edukasi & kurasi informasi pasar, bukan ajakan membeli/menjual aset tertentu."
+        post_sumber = (
+            f"📚 Sumber & Referensi:\n"
+            f"Ringkasan sentimen pasar harian dari {daftar_media_berita}.\n\n"
+            f"Disclaimer: Konten ini bersifat edukasi & kurasi informasi pasar, bukan ajakan membeli/menjual aset tertentu."
+        )
     else:
         topik = info_video["judul"]
         nama_kanal = info_video["kanal"]
@@ -223,9 +275,11 @@ def jalankan_mesin_threads():
     daftar_thread = susun_thread_dengan_llm(topik, nama_kanal, materi_gabungan)
 
     if daftar_thread:
-        # Tambahkan post ke-6 secara otomatis untuk transparansi sumber & link video asli
         daftar_thread.append(post_sumber)
-        posting_utas_ke_threads(daftar_thread)
+        berhasil = posting_utas_ke_threads(daftar_thread)
+        # Catat video ke arsip hanya jika seluruh utas sukses terbit
+        if berhasil and info_video:
+            simpan_riwayat_video(info_video)
     else:
         print("[ERROR] Gagal menyusun teks thread dari LLM.")
 
