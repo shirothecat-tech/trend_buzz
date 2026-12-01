@@ -6,6 +6,9 @@ on:
     - cron: '30 12 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   post-threads:
     runs-on: ubuntu-latest
@@ -28,3 +31,11 @@ jobs:
           THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
         run: python outube_to_threads.py
+
+      - name: Simpan Arsip Video Anti-Duplikat
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add posted_videos.json || true
+          git diff --staged --quiet || git commit -m "chore: catat riwayat video Threads [skip ci]"
+          git push
