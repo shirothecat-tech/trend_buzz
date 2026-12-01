@@ -156,7 +156,7 @@ def susun_thread_dengan_llm(topik, materi_utama):
 
 
 def posting_utas_ke_threads(daftar_post):
-    base_url = f"[https://graph.threads.net/v1.0/](https://graph.threads.net/v1.0/){THREADS_USER_ID}"
+    base_url = f"https://graph.threads.net/v1.0/{THREADS_USER_ID}"
     parent_id = None
 
     for idx, teks in enumerate(daftar_post, 1):
