@@ -7,7 +7,7 @@ from datetime import datetime
 import requests
 import feedparser
 from bs4 import BeautifulSoup
-import schedule
+
 
 # ==========================================
 # KONFIGURASI (Ganti dengan data Anda)
@@ -191,7 +191,6 @@ def jalankan_riset_tren():
 
 
 if __name__ == "__main__":
-    # Jalankan langsung sekali saat script pertama kali dinyalakan
     jalankan_riset_tren()
 
     
