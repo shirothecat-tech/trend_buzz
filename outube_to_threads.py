@@ -14,8 +14,6 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 THREADS_USER_ID = os.getenv("THREADS_USER_ID", "")
 THREADS_ACCESS_TOKEN = os.getenv("THREADS_ACCESS_TOKEN", "")
 
-# 1. Daftar RSS Kanal YouTube Finansial / Ekonomi / Trading (Bebas Blokir Pencarian)
-# Anda bisa menambah/mengganti channel_id sesuai kanal panutan Anda
 YOUTUBE_CHANNEL_RSS = [
     ("CNBC Indonesia TV", "https://www.youtube.com/feeds/videos.xml?channel_id=UCGNHdKtQBaw9RI4sdbr-e0w"),
     ("Bloomberg Television", "https://www.youtube.com/feeds/videos.xml?channel_id=UCIALMKvObZNtJ6AmdCLP7Lg"),
@@ -24,7 +22,6 @@ YOUTUBE_CHANNEL_RSS = [
     ("Timothy Ronald", "https://www.youtube.com/feeds/videos.xml?channel_id=UC3T2t2u89B5qD3-N5F_2sBw")
 ]
 
-# 2. Sumber Cadangan Berita Makro & Market (Jika IP GitHub diblokir YouTube Transcript)
 FALLBACK_NEWS_RSS = [
     "https://www.cnbcindonesia.com/market/rss",
     "https://investasi.kontan.co.id/rss",
@@ -33,10 +30,6 @@ FALLBACK_NEWS_RSS = [
 
 
 def ambil_materi_dari_youtube_rss():
-    """
-    Mengambil video terbaru dari RSS resmi kanal YouTube finansial,
-    lalu mencoba menarik transkripnya.
-    """
     kandidat_video = []
     for nama_kanal, rss_url in YOUTUBE_CHANNEL_RSS:
         try:
@@ -55,20 +48,20 @@ def ambil_materi_dari_youtube_rss():
         except Exception as e:
             print(f"[WARNING] Gagal baca RSS YouTube {nama_kanal}: {e}")
 
-    # Coba ambil transkrip dari salah satu video terbaru
+    # Inisialisasi client youtube-transcript-api v1.0+
+    ytt_api = YouTubeTranscriptApi()
     for item in kandidat_video:
         try:
-            transcript_list = YouTubeTranscriptApi.get_transcript(item["vid"], languages=["id", "en"])
-            teks_transkrip = " ".join([t["text"] for t in transcript_list])
+            fetched = ytt_api.fetch(item["vid"], languages=["id", "en"])
+            teks_transkrip = " ".join([snippet.text for snippet in fetched])
             if len(teks_transkrip) > 600:
                 print(f"[OK] Transkrip YouTube berhasil ditarik: {item['judul']} ({item['kanal']})")
                 materi = f"JUDUL VIDEO ({item['kanal']}): {item['judul']}\n\nTRANSKRIP:\n{teks_transkrip[:11000]}"
                 return item["judul"], materi
         except Exception as e:
-            print(f"[INFO] Transkrip dilewati untuk {item['vid']} (IP/Subtitle limit): {type(e).__name__}")
+            print(f"[INFO] Transkrip dilewati untuk {item['vid']}: {type(e).__name__}")
             continue
 
-    # Jika transkrip diblokir IP GitHub, kembalikan metadata video terbaik untuk digabung dengan berita
     if kandidat_video:
         pilihan = kandidat_video[0]
         return pilihan["judul"], f"TOPIK VIDEO VIRAL ({pilihan['kanal']}): {pilihan['judul']}\nRINGKASAN VIDEO: {pilihan['deskripsi']}"
@@ -77,7 +70,6 @@ def ambil_materi_dari_youtube_rss():
 
 
 def ambil_konteks_berita_pasar():
-    """Mengambil ringkasan berita pasar terkini sebagai penguat konteks."""
     kumpulan = []
     for url in FALLBACK_NEWS_RSS:
         try:
@@ -91,8 +83,34 @@ def ambil_konteks_berita_pasar():
     return "\n".join(kumpulan[:10])
 
 
+def pilih_model_groq_aktif():
+    """Mengecek daftar model yang tersedia di akun Groq Anda agar tidak terkena error model_not_found."""
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+    prioritas = [
+        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3-32b",
+        "llama-3.1-8b-instant"
+    ]
+    try:
+        resp = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=15).json()
+        tersedia = [m["id"] for m in resp.get("data", [])]
+        for kandidat in prioritas:
+            if kandidat in tersedia:
+                return kandidat
+        # Ambil model teks pertama selain whisper/guard jika prioritas tidak ada
+        for m_id in tersedia:
+            if "whisper" not in m_id and "guard" not in m_id and "tts" not in m_id:
+                return m_id
+    except Exception as e:
+        print(f"[WARNING] Gagal cek daftar model Groq: {e}")
+    return "llama-3.1-8b-instant"
+
+
 def susun_thread_dengan_llm(topik, materi_utama):
-    """Menyusun 5 bagian utas Threads (@rimbapips) via Groq API."""
+    model_aktif = pilih_model_groq_aktif()
+    print(f"[INFO] Menggunakan model Groq: {model_aktif}")
+
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
@@ -106,7 +124,7 @@ def susun_thread_dengan_llm(topik, materi_utama):
     ATURAN KETAT:
     1. Buat tepat 5 bagian utas dalam format JSON array of strings: ["post 1", "post 2", "post 3", "post 4", "post 5"].
     2. Setiap post WAJIB di bawah 450 karakter (batas keras Threads adalah 500 karakter).
-    3. Gaya bahasa: santai, cerdas, tajam, membumi. Hindari istilah kuantitatif yang terlalu rumit.
+    3. Gaya bahasa: santai, cerdas, tajam, membumi dalam Bahasa Indonesia. Hindari istilah kuantitatif yang terlalu rumit.
     4. Post 1: Hook kuat yang memancing rasa penasaran tentang kondisi pasar/ekonomi saat ini (akhiri dengan emoji 🧵).
     5. Post 2-4: Poin inti / insight paling daging (gunakan penomoran singkat seperti 1/, 2/, 3/).
     6. Post 5: Kesimpulan manajemen risiko / mindset praktis + 1 pertanyaan ringan untuk memancing komentar.
@@ -118,7 +136,7 @@ def susun_thread_dengan_llm(topik, materi_utama):
     """
 
     payload = {
-        "model": "llama-3.3-70b-versatile",
+        "model": model_aktif,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.6
     }
@@ -131,13 +149,14 @@ def susun_thread_dengan_llm(topik, materi_utama):
         return None
 
     hasil_teks = data["choices"][0]["message"]["content"].strip()
+    # Bersihkan blok thinking <think>...</think> atau markdown ```json jika model reasoning terpilih
+    hasil_teks = re.sub(r"<think>.*?</think>", "", hasil_teks, flags=re.DOTALL).strip()
     hasil_teks = re.sub(r"^```json\s*|\s*```$", "", hasil_teks, flags=re.MULTILINE).strip()
     return json.loads(hasil_teks)
 
 
 def posting_utas_ke_threads(daftar_post):
-    """Memposting array teks secara berantai ke akun Threads @rimbapips."""
-    base_url = f"https://graph.threads.net/v1.0/{THREADS_USER_ID}"
+    base_url = f"[https://graph.threads.net/v1.0/](https://graph.threads.net/v1.0/){THREADS_USER_ID}"
     parent_id = None
 
     for idx, teks in enumerate(daftar_post, 1):
