@@ -1,0 +1,32 @@
+name: Radar Tren Indonesia ke Telegram
+
+on:
+  schedule:
+    # GitHub menggunakan zona waktu UTC (WIB = UTC + 7)
+    # 23:00 UTC = 06:00 WIB
+    # 11:00 UTC = 18:00 WIB
+    - cron: '0 23 * * *'
+    - cron: '0 11 * * *'
+  workflow_dispatch: # Memungkinkan Anda menekan tombol "Run" manual kapan saja
+
+jobs:
+  run-trend-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install requests feedparser beautifulsoup4
+
+      - name: Jalankan Script Riset Tren
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python trend_hunter.py
