@@ -1,0 +1,30 @@
+name: Auto Post YouTube Summary ke Threads RimbaPips
+
+on:
+  schedule:
+    # 12:30 UTC = 19:30 WIB setiap hari
+    - cron: '30 12 * * *'
+  workflow_dispatch:
+
+jobs:
+  post-threads:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install requests youtube-transcript-api
+
+      - name: Jalankan Mesin Konten Threads
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+        run: python outube_to_threads.py
