@@ -23,13 +23,17 @@ YOUTUBE_CHANNEL_RSS = [
 ]
 
 FALLBACK_NEWS_RSS = [
-    "https://www.cnbcindonesia.com/market/rss",
-    "https://investasi.kontan.co.id/rss",
-    "https://finance.detik.com/rss"
+    ("CNBC Indonesia", "https://www.cnbcindonesia.com/market/rss"),
+    ("Kontan Investasi", "https://investasi.kontan.co.id/rss"),
+    ("Detik Finance", "https://finance.detik.com/rss")
 ]
 
 
 def ambil_materi_dari_youtube_rss():
+    """
+    Mengambil video terbaru dari RSS resmi kanal YouTube finansial
+    beserta metadata lengkap (kanal, judul, URL video) untuk transparansi sumber.
+    """
     kandidat_video = []
     for nama_kanal, rss_url in YOUTUBE_CHANNEL_RSS:
         try:
@@ -38,17 +42,18 @@ def ambil_materi_dari_youtube_rss():
                 vid = entry.get("yt_videoid", "")
                 judul = entry.get("title", "")
                 deskripsi = entry.get("summary", "")
+                link_video = entry.get("link", f"https://www.youtube.com/watch?v={vid}")
                 if vid and judul:
                     kandidat_video.append({
                         "kanal": nama_kanal,
                         "vid": vid,
                         "judul": judul,
-                        "deskripsi": deskripsi
+                        "deskripsi": deskripsi,
+                        "link": link_video
                     })
         except Exception as e:
             print(f"[WARNING] Gagal baca RSS YouTube {nama_kanal}: {e}")
 
-    # Inisialisasi client youtube-transcript-api v1.0+
     ytt_api = YouTubeTranscriptApi()
     for item in kandidat_video:
         try:
@@ -57,34 +62,36 @@ def ambil_materi_dari_youtube_rss():
             if len(teks_transkrip) > 600:
                 print(f"[OK] Transkrip YouTube berhasil ditarik: {item['judul']} ({item['kanal']})")
                 materi = f"JUDUL VIDEO ({item['kanal']}): {item['judul']}\n\nTRANSKRIP:\n{teks_transkrip[:11000]}"
-                return item["judul"], materi
+                return item, materi
         except Exception as e:
             print(f"[INFO] Transkrip dilewati untuk {item['vid']}: {type(e).__name__}")
             continue
 
     if kandidat_video:
         pilihan = kandidat_video[0]
-        return pilihan["judul"], f"TOPIK VIDEO VIRAL ({pilihan['kanal']}): {pilihan['judul']}\nRINGKASAN VIDEO: {pilihan['deskripsi']}"
+        materi = f"TOPIK VIDEO ({pilihan['kanal']}): {pilihan['judul']}\nRINGKASAN VIDEO: {pilihan['deskripsi']}"
+        return pilihan, materi
 
     return None, None
 
 
 def ambil_konteks_berita_pasar():
     kumpulan = []
-    for url in FALLBACK_NEWS_RSS:
+    sumber_terpakai = set()
+    for nama_media, url in FALLBACK_NEWS_RSS:
         try:
             feed = feedparser.parse(url)
-            for entry in feed.entries[:5]:
+            for entry in feed.entries[:4]:
                 judul = BeautifulSoup(entry.get("title", ""), "html.parser").get_text().strip()
                 ringkasan = BeautifulSoup(entry.get("summary", ""), "html.parser").get_text().strip()
-                kumpulan.append(f"- {judul}: {ringkasan}")
+                kumpulan.append(f"- [{nama_media}] {judul}: {ringkasan}")
+                sumber_terpakai.add(nama_media)
         except Exception:
             continue
-    return "\n".join(kumpulan[:10])
+    return "\n".join(kumpulan[:10]), ", ".join(sorted(sumber_terpakai))
 
 
 def pilih_model_groq_aktif():
-    """Mengecek daftar model yang tersedia di akun Groq Anda agar tidak terkena error model_not_found."""
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
     prioritas = [
         "llama-3.3-70b-versatile",
@@ -98,7 +105,6 @@ def pilih_model_groq_aktif():
         for kandidat in prioritas:
             if kandidat in tersedia:
                 return kandidat
-        # Ambil model teks pertama selain whisper/guard jika prioritas tidak ada
         for m_id in tersedia:
             if "whisper" not in m_id and "guard" not in m_id and "tts" not in m_id:
                 return m_id
@@ -107,7 +113,7 @@ def pilih_model_groq_aktif():
     return "llama-3.1-8b-instant"
 
 
-def susun_thread_dengan_llm(topik, materi_utama):
+def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
     model_aktif = pilih_model_groq_aktif()
     print(f"[INFO] Menggunakan model Groq: {model_aktif}")
 
@@ -118,18 +124,17 @@ def susun_thread_dengan_llm(topik, materi_utama):
     }
 
     prompt = f"""
-    Kamu adalah penulis konten edukasi finansial & market untuk akun Threads @rimbapips.
-    Ubah materi riset pasar berikut menjadi sebuah utas (thread) yang menarik dan mudah dipahami investor/trader ritel Indonesia.
+    Kamu adalah penulis kurasi riset pasar & edukasi finansial untuk akun Threads @rimbapips.
+    Ubah materi riset berikut menjadi utas (thread) 5 bagian yang objektif, transparan, dan mudah dipahami investor/trader ritel Indonesia.
 
     ATURAN KETAT:
     1. Buat tepat 5 bagian utas dalam format JSON array of strings: ["post 1", "post 2", "post 3", "post 4", "post 5"].
-    2. Setiap post WAJIB di bawah 450 karakter (batas keras Threads adalah 500 karakter).
-    3. Gaya bahasa: santai, cerdas, tajam, membumi dalam Bahasa Indonesia. Hindari istilah kuantitatif yang terlalu rumit.
-    4. Post 1: Hook kuat yang memancing rasa penasaran tentang kondisi pasar/ekonomi saat ini (akhiri dengan emoji 🧵).
-    5. Post 2-4: Poin inti / insight paling daging (gunakan penomoran singkat seperti 1/, 2/, 3/).
-    6. Post 5: Kesimpulan manajemen risiko / mindset praktis + 1 pertanyaan ringan untuk memancing komentar.
-    7. Tulis seolah-olah ini adalah catatan riset pasar harian dari @rimbapips.
-    8. Kembalikan HANYA valid JSON array tanpa teks tambahan apa pun di luar JSON.
+    2. Setiap post WAJIB di bawah 440 karakter.
+    3. Gaya bahasa: santai, cerdas, tajam, membumi dalam Bahasa Indonesia.
+    4. Post 1: Hook kuat yang mengulas topik utama dari kanal {nama_kanal} ini dan dampaknya ke pasar (akhiri dengan emoji 🧵).
+    5. Post 2-4: Poin inti / insight paling daging (gunakan penomoran 1/, 2/, 3/). Sebutkan secara wajar jika mengutip analisis dari {nama_kanal} atau laporan pasar.
+    6. Post 5: Kesimpulan manajemen risiko / mindset praktis + 1 pertanyaan ringan untuk memancing diskusi di komentar.
+    7. Kembalikan HANYA valid JSON array tanpa teks tambahan apa pun di luar JSON.
 
     MATERI RISET ({topik}):
     {materi_utama}
@@ -149,14 +154,13 @@ def susun_thread_dengan_llm(topik, materi_utama):
         return None
 
     hasil_teks = data["choices"][0]["message"]["content"].strip()
-    # Bersihkan blok thinking <think>...</think> atau markdown ```json jika model reasoning terpilih
     hasil_teks = re.sub(r"<think>.*?</think>", "", hasil_teks, flags=re.DOTALL).strip()
     hasil_teks = re.sub(r"^```json\s*|\s*```$", "", hasil_teks, flags=re.MULTILINE).strip()
     return json.loads(hasil_teks)
 
 
 def posting_utas_ke_threads(daftar_post):
-    base_url = f"https://graph.threads.net/v1.0/{THREADS_USER_ID}"
+    base_url = "https://graph.threads.net/v1.0/" + THREADS_USER_ID
     parent_id = None
 
     for idx, teks in enumerate(daftar_post, 1):
@@ -195,19 +199,32 @@ def posting_utas_ke_threads(daftar_post):
 
 def jalankan_mesin_threads():
     print("Memulai pengumpulan materi dari RSS YouTube Finansial...")
-    topik, materi_yt = ambil_materi_dari_youtube_rss()
-    berita_pasar = ambil_konteks_berita_pasar()
+    info_video, materi_yt = ambil_materi_dari_youtube_rss()
+    berita_pasar, daftar_media_berita = ambil_konteks_berita_pasar()
 
-    if not topik:
+    if not info_video:
         topik = "Update Pasar Saham, Emas & Makroekonomi Hari Ini"
+        nama_kanal = "Riset Pasar Harian"
         materi_gabungan = berita_pasar
+        post_sumber = f"📚 Sumber & Referensi:\nRingkasan sentimen pasar harian dari {daftar_media_berita}.\n\nDisclaimer: Konten ini bersifat edukasi & kurasi informasi pasar, bukan ajakan membeli/menjual aset tertentu."
     else:
+        topik = info_video["judul"]
+        nama_kanal = info_video["kanal"]
         materi_gabungan = f"{materi_yt}\n\nKONTEKS BERITA PASAR TERKINI:\n{berita_pasar}"
+        post_sumber = (
+            f"📚 Sumber & Referensi Utama:\n"
+            f"🎥 YouTube: {info_video['kanal']} — \"{info_video['judul']}\"\n"
+            f"🔗 {info_video['link']}\n"
+            f"📰 Konteks pasar tambahan: {daftar_media_berita}\n\n"
+            f"Catatan: Konten ini adalah kurasi & rangkuman edukatif, bukan saran finansial."
+        )
 
-    print(f"Menyusun utas Threads bertema: {topik}")
-    daftar_thread = susun_thread_dengan_llm(topik, materi_gabungan)
+    print(f"Menyusun utas Threads bertema: {topik} (Sumber: {nama_kanal})")
+    daftar_thread = susun_thread_dengan_llm(topik, nama_kanal, materi_gabungan)
 
     if daftar_thread:
+        # Tambahkan post ke-6 secara otomatis untuk transparansi sumber & link video asli
+        daftar_thread.append(post_sumber)
         posting_utas_ke_threads(daftar_thread)
     else:
         print("[ERROR] Gagal menyusun teks thread dari LLM.")
