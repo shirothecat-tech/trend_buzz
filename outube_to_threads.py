@@ -1,69 +1,98 @@
 import os
 import json
 import time
-import urllib.request
-import urllib.parse
 import re
 import requests
+import feedparser
+from bs4 import BeautifulSoup
 from youtube_transcript_api import YouTubeTranscriptApi
 
 # ==========================================
-# KONFIGURASI (Simpan di GitHub Secrets)
+# KONFIGURASI (Diambil dari GitHub Secrets)
 # ==========================================
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "ISI_GROQ_API_KEY")
-THREADS_USER_ID = os.getenv("THREADS_USER_ID", "ISI_THREADS_USER_ID")
-THREADS_ACCESS_TOKEN = os.getenv("THREADS_ACCESS_TOKEN", "ISI_THREADS_ACCESS_TOKEN")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+THREADS_USER_ID = os.getenv("THREADS_USER_ID", "")
+THREADS_ACCESS_TOKEN = os.getenv("THREADS_ACCESS_TOKEN", "")
 
-# Topik pencarian YouTube bergilir sesuai hari (agar konten @rimbapips variatif)
-TOPIK_HARIAN = [
-    "analisa harga emas xauusd hari ini",
-    "outlook ihsg saham hari ini",
-    "ekonomi indonesia rupiah suku bunga",
-    "analisa bitcoin crypto hari ini",
-    "psikologi trading manajemen risiko",
-    "makroekonomi the fed inflasi",
-    "strategi investasi pemula keuangan"
+# 1. Daftar RSS Kanal YouTube Finansial / Ekonomi / Trading (Bebas Blokir Pencarian)
+# Anda bisa menambah/mengganti channel_id sesuai kanal panutan Anda
+YOUTUBE_CHANNEL_RSS = [
+    ("CNBC Indonesia TV", "https://www.youtube.com/feeds/videos.xml?channel_id=UCGNHdKtQBaw9RI4sdbr-e0w"),
+    ("Bloomberg Television", "https://www.youtube.com/feeds/videos.xml?channel_id=UCIALMKvObZNtJ6AmdCLP7Lg"),
+    ("Kontan TV", "https://www.youtube.com/feeds/videos.xml?channel_id=UC7iaUcu2nr7w-C4C7L9uNmw"),
+    ("Felicia Putri Tjiasaka", "https://www.youtube.com/feeds/videos.xml?channel_id=UCcRPwXqvHh12-c-d8241z7w"),
+    ("Timothy Ronald", "https://www.youtube.com/feeds/videos.xml?channel_id=UC3T2t2u89B5qD3-N5F_2sBw")
+]
+
+# 2. Sumber Cadangan Berita Makro & Market (Jika IP GitHub diblokir YouTube Transcript)
+FALLBACK_NEWS_RSS = [
+    "https://www.cnbcindonesia.com/market/rss",
+    "https://investasi.kontan.co.id/rss",
+    "https://finance.detik.com/rss"
 ]
 
 
-def cari_video_youtube_terbaru(query):
+def ambil_materi_dari_youtube_rss():
     """
-    Mencari video YouTube terbaru (filter: Today/This Week) tanpa API Key berbayar
-    dengan mengambil video ID yang memiliki subtitle/transkrip.
+    Mengambil video terbaru dari RSS resmi kanal YouTube finansial,
+    lalu mencoba menarik transkripnya.
     """
-    encoded_query = urllib.parse.quote(query)
-    # sp=EgIIAw%253D%253D memfilter video yang diunggah minggu ini (This Week)
-    url = f"https://www.youtube.com/results?search_query={encoded_query}&sp=EgIIAw%253D%253D"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    html = urllib.request.urlopen(req).read().decode("utf-8")
-
-    # Ekstrak daftar videoId unik dari hasil pencarian
-    video_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)))
-    return video_ids[:8]
-
-
-def ambil_transkrip_bersih(video_ids):
-    """
-    Mencoba mengambil transkrip bahasa Indonesia atau Inggris dari kandidat video teratas.
-    """
-    for vid in video_ids:
+    kandidat_video = []
+    for nama_kanal, rss_url in YOUTUBE_CHANNEL_RSS:
         try:
-            transcript_list = YouTubeTranscriptApi.get_transcript(vid, languages=["id", "en"])
-            teks_penuh = " ".join([item["text"] for item in transcript_list])
-            # Batasi sekitar 12.000 karakter pertama agar muat di context window LLM
-            if len(teks_penuh) > 800:
-                print(f"[OK] Transkrip ditemukan untuk Video ID: {vid}")
-                return vid, teks_penuh[:12000]
-        except Exception:
+            feed = feedparser.parse(rss_url)
+            for entry in feed.entries[:2]:
+                vid = entry.get("yt_videoid", "")
+                judul = entry.get("title", "")
+                deskripsi = entry.get("summary", "")
+                if vid and judul:
+                    kandidat_video.append({
+                        "kanal": nama_kanal,
+                        "vid": vid,
+                        "judul": judul,
+                        "deskripsi": deskripsi
+                    })
+        except Exception as e:
+            print(f"[WARNING] Gagal baca RSS YouTube {nama_kanal}: {e}")
+
+    # Coba ambil transkrip dari salah satu video terbaru
+    for item in kandidat_video:
+        try:
+            transcript_list = YouTubeTranscriptApi.get_transcript(item["vid"], languages=["id", "en"])
+            teks_transkrip = " ".join([t["text"] for t in transcript_list])
+            if len(teks_transkrip) > 600:
+                print(f"[OK] Transkrip YouTube berhasil ditarik: {item['judul']} ({item['kanal']})")
+                materi = f"JUDUL VIDEO ({item['kanal']}): {item['judul']}\n\nTRANSKRIP:\n{teks_transkrip[:11000]}"
+                return item["judul"], materi
+        except Exception as e:
+            print(f"[INFO] Transkrip dilewati untuk {item['vid']} (IP/Subtitle limit): {type(e).__name__}")
             continue
+
+    # Jika transkrip diblokir IP GitHub, kembalikan metadata video terbaik untuk digabung dengan berita
+    if kandidat_video:
+        pilihan = kandidat_video[0]
+        return pilihan["judul"], f"TOPIK VIDEO VIRAL ({pilihan['kanal']}): {pilihan['judul']}\nRINGKASAN VIDEO: {pilihan['deskripsi']}"
+
     return None, None
 
 
-def susun_thread_dengan_llm(transkrip, topik):
-    """
-    Mengubah transkrip video YouTube menjadi 5 bagian utas Threads (@rimbapips)
-    yang edukatif, ringkas, dan tidak terlalu teknikal.
-    """
+def ambil_konteks_berita_pasar():
+    """Mengambil ringkasan berita pasar terkini sebagai penguat konteks."""
+    kumpulan = []
+    for url in FALLBACK_NEWS_RSS:
+        try:
+            feed = feedparser.parse(url)
+            for entry in feed.entries[:5]:
+                judul = BeautifulSoup(entry.get("title", ""), "html.parser").get_text().strip()
+                ringkasan = BeautifulSoup(entry.get("summary", ""), "html.parser").get_text().strip()
+                kumpulan.append(f"- {judul}: {ringkasan}")
+        except Exception:
+            continue
+    return "\n".join(kumpulan[:10])
+
+
+def susun_thread_dengan_llm(topik, materi_utama):
+    """Menyusun 5 bagian utas Threads (@rimbapips) via Groq API."""
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
@@ -72,20 +101,20 @@ def susun_thread_dengan_llm(transkrip, topik):
 
     prompt = f"""
     Kamu adalah penulis konten edukasi finansial & market untuk akun Threads @rimbapips.
-    Ubah transkrip video YouTube bertema "{topik}" berikut menjadi sebuah utas (thread) yang menarik.
+    Ubah materi riset pasar berikut menjadi sebuah utas (thread) yang menarik dan mudah dipahami investor/trader ritel Indonesia.
 
     ATURAN KETAT:
     1. Buat tepat 5 bagian utas dalam format JSON array of strings: ["post 1", "post 2", "post 3", "post 4", "post 5"].
-    2. Setiap post WAJIB di bawah 450 karakter (batas Threads adalah 500 karakter).
-    3. Gaya bahasa: santai, cerdas, tajam, membumi untuk trader & investor ritel Indonesia. Hindari jargon kuantitatif yang terlalu rumit.
-    4. Post 1: Hook kuat yang memancing rasa penasaran (beri tanda 🧵 di akhir).
-    5. Post 2-4: Poin inti / insight paling daging dari video tersebut (gunakan bullet/angka singkat).
-    6. Post 5: Kesimpulan praktis & pertanyaan pemantik diskusi di kolom komentar.
-    7. Jangan sebutkan "menurut video ini" atau "pembicara mengatakan", tulis seolah-olah ini adalah catatan riset pasar harian dari @rimbapips.
-    8. Kembalikan HANYA valid JSON array tanpa teks tambahan di luar JSON.
+    2. Setiap post WAJIB di bawah 450 karakter (batas keras Threads adalah 500 karakter).
+    3. Gaya bahasa: santai, cerdas, tajam, membumi. Hindari istilah kuantitatif yang terlalu rumit.
+    4. Post 1: Hook kuat yang memancing rasa penasaran tentang kondisi pasar/ekonomi saat ini (akhiri dengan emoji 🧵).
+    5. Post 2-4: Poin inti / insight paling daging (gunakan penomoran singkat seperti 1/, 2/, 3/).
+    6. Post 5: Kesimpulan manajemen risiko / mindset praktis + 1 pertanyaan ringan untuk memancing komentar.
+    7. Tulis seolah-olah ini adalah catatan riset pasar harian dari @rimbapips.
+    8. Kembalikan HANYA valid JSON array tanpa teks tambahan apa pun di luar JSON.
 
-    TRANSKRIP:
-    {transkrip}
+    MATERI RISET ({topik}):
+    {materi_utama}
     """
 
     payload = {
@@ -95,25 +124,24 @@ def susun_thread_dengan_llm(transkrip, topik):
     }
 
     resp = requests.post(url, headers=headers, json=payload, timeout=30)
-    hasil_teks = resp.json()["choices"][0]["message"]["content"].strip()
+    data = resp.json()
 
-    # Bersihkan blok markdown ```json jika ada
+    if "choices" not in data:
+        print(f"[ERROR Groq API]: {data}")
+        return None
+
+    hasil_teks = data["choices"][0]["message"]["content"].strip()
     hasil_teks = re.sub(r"^```json\s*|\s*```$", "", hasil_teks, flags=re.MULTILINE).strip()
     return json.loads(hasil_teks)
 
 
 def posting_utas_ke_threads(daftar_post):
-    """
-    Memposting array teks secara berantai (reply-to-parent) ke akun Threads @rimbapips.
-    """
-    base_url = f"[https://graph.threads.net/v1.0/](https://graph.threads.net/v1.0/){THREADS_USER_ID}"
+    """Memposting array teks secara berantai ke akun Threads @rimbapips."""
+    base_url = f"https://graph.threads.net/v1.0/{THREADS_USER_ID}"
     parent_id = None
 
     for idx, teks in enumerate(daftar_post, 1):
-        # Pastikan tidak melebihi batas keras 500 karakter Threads
         teks_aman = teks[:495]
-
-        # Langkah 1: Buat Media Container (TEXT)
         create_params = {
             "media_type": "TEXT",
             "text": teks_aman,
@@ -126,13 +154,11 @@ def posting_utas_ke_threads(daftar_post):
         container_id = res_create.get("id")
 
         if not container_id:
-            print(f"[ERROR] Gagal membuat container post {idx}: {res_create}")
+            print(f"[ERROR Threads Create Post {idx}]: {res_create}")
             break
 
-        # Jeda singkat wajib dari Meta sebelum publish container
         time.sleep(5)
 
-        # Langkah 2: Publish Container
         publish_params = {
             "creation_id": container_id,
             "access_token": THREADS_ACCESS_TOKEN
@@ -141,28 +167,31 @@ def posting_utas_ke_threads(daftar_post):
         published_id = res_publish.get("id")
 
         if published_id:
-            print(f"[SUCCESS] Post {idx}/{len(daftar_post)} terbit! ID: {published_id}")
-            parent_id = published_id  # Post berikutnya akan membalas post ini
+            print(f"[SUCCESS] Post {idx}/{len(daftar_post)} terbit di Threads! ID: {published_id}")
+            parent_id = published_id
         else:
-            print(f"[ERROR] Gagal publish post {idx}: {res_publish}")
+            print(f"[ERROR Threads Publish Post {idx}]: {res_publish}")
             break
 
 
 def jalankan_mesin_threads():
-    # Pilih topik otomatis berdasarkan hari dalam seminggu (0=Senin .. 6=Minggu)
-    hari_ini = time.localtime().tm_wday
-    topik = TOPIK_HARIAN[hari_ini % len(TOPIK_HARIAN)]
-    print(f"Mencari video YouTube viral bertema: {topik}")
+    print("Memulai pengumpulan materi dari RSS YouTube Finansial...")
+    topik, materi_yt = ambil_materi_dari_youtube_rss()
+    berita_pasar = ambil_konteks_berita_pasar()
 
-    video_ids = cari_video_youtube_terbaru(topik)
-    vid, transkrip = ambil_transkrip_bersih(video_ids)
+    if not topik:
+        topik = "Update Pasar Saham, Emas & Makroekonomi Hari Ini"
+        materi_gabungan = berita_pasar
+    else:
+        materi_gabungan = f"{materi_yt}\n\nKONTEKS BERITA PASAR TERKINI:\n{berita_pasar}"
 
-    if not transkrip:
-        print("Tidak ditemukan transkrip yang cocok hari ini.")
-        return
+    print(f"Menyusun utas Threads bertema: {topik}")
+    daftar_thread = susun_thread_dengan_llm(topik, materi_gabungan)
 
-    daftar_thread = susun_thread_dengan_llm(transkrip, topik)
-    posting_utas_ke_threads(daftar_thread)
+    if daftar_thread:
+        posting_utas_ke_threads(daftar_thread)
+    else:
+        print("[ERROR] Gagal menyusun teks thread dari LLM.")
 
 
 if __name__ == "__main__":
