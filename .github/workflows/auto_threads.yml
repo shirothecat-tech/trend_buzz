@@ -20,7 +20,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install requests youtube-transcript-api
+          pip install requests feedparser beautifulsoup4 youtube-transcript-api
 
       - name: Jalankan Mesin Konten Threads
         env:
