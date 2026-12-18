@@ -179,7 +179,8 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
     model_aktif = pilih_model_groq_aktif()
     print(f"[INFO] Menggunakan model Groq: {model_aktif}")
 
-    url = "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)"
+    url = "https://api.groq.com/openai/v1/chat/completions"
+
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json"
@@ -211,7 +212,8 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
         "temperature": 0.7
     }
 
-    resp = requests.post(url, headers=headers, json=payload, timeout=30)
+    resp = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=15).json()
+
     data = resp.json()
 
     if "choices" not in data:
@@ -226,7 +228,8 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
 
 
 def posting_utas_ke_threads(daftar_post):
-    base_url = "[https://graph.threads.net/v1.0/](https://graph.threads.net/v1.0/)" + THREADS_USER_ID
+    base_url = "https://graph.threads.net/v1.0/" + THREADS_USER_ID
+
     parent_id = None
     sukses_semua = True
 
