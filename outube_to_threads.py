@@ -162,7 +162,7 @@ def pilih_model_groq_aktif():
         "llama-3.1-8b-instant"
     ]
     try:
-        resp = requests.get("[https://api.groq.com/openai/v1/models](https://api.groq.com/openai/v1/models)", headers=headers, timeout=15).json()
+        resp = requests.get("https://api.groq.com/openai/v1/models, headers=headers, timeout=15).json()
         tersedia = [m["id"] for m in resp.get("data", [])]
         for kandidat in prioritas:
             if kandidat in tersedia:
@@ -212,8 +212,7 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
         "temperature": 0.7
     }
 
-    resp = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=15).json()
-
+    resp = requests.post("https://api.groq.com/openai/v1/models", headers=headers, timeout=15)
     data = resp.json()
 
     if "choices" not in data:
