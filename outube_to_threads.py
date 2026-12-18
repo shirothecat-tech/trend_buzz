@@ -162,7 +162,7 @@ def pilih_model_groq_aktif():
         "llama-3.1-8b-instant"
     ]
     try:
-        resp = requests.get("https://api.groq.com/openai/v1/models, headers=headers, timeout=15).json()
+        resp = requests.get("https://api.groq.com/openai/v1/models, headers=headers, timeout=15").json()
         tersedia = [m["id"] for m in resp.get("data", [])]
         for kandidat in prioritas:
             if kandidat in tersedia:
