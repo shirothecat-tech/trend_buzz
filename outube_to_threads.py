@@ -185,7 +185,7 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json"
     }
-
+    tanggal_hari_ini = datetime.utcnow().strftime("%d %B %Y")
     prompt = f"""
     Kamu adalah penulis konten trading & finansial untuk akun Threads @rimbapips.
     Audiens utamamu: investor dan trader ritel Indonesia usia 25-34 tahun.
@@ -201,6 +201,7 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
     6. Post 3 (Takeaway + Diskusi): 1 pelajaran manajemen risiko singkat + 1 pertanyaan pancingan sederhana agar pembaca mau membalas di komentar.
     7. Setiap post WAJIB di bawah 420 karakter.
     8. Kembalikan HANYA valid JSON array tanpa teks tambahan di luar JSON.
+    9. Hari ini adalah tanggal {tanggal_hari_ini}. Jangan pernah menyebut tahun 2024 atau 2025 sebagai masa depan.
 
     MATERI RISET ({topik} - {nama_kanal}):
     {materi_utama}
