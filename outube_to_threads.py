@@ -95,7 +95,7 @@ def ambil_materi_dari_youtube_rss():
                 vid = entry.get("yt_videoid", "")
                 judul = entry.get("title", "")
                 deskripsi = entry.get("summary", "")
-                link_video = entry.get("link", f"[https://www.youtube.com/watch?v=](https://www.youtube.com/watch?v=){vid}")
+                link_video = entry.get("link", f"https://www.youtube.com/watch?v={vid}")
 
                 if not vid or vid in sudah_diposting:
                     continue
@@ -162,7 +162,7 @@ def pilih_model_groq_aktif():
         "llama-3.1-8b-instant"
     ]
     try:
-        resp = requests.get("https://api.groq.com/openai/v1/models, headers=headers, timeout=15").json()
+        resp = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=15).json()
         tersedia = [m["id"] for m in resp.get("data", [])]
         for kandidat in prioritas:
             if kandidat in tersedia:
@@ -213,7 +213,7 @@ def susun_thread_dengan_llm(topik, nama_kanal, materi_utama):
         "temperature": 0.7
     }
 
-    resp = requests.post("https://api.groq.com/openai/v1/models", headers=headers, timeout=15)
+    resp = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=15)
     data = resp.json()
 
     if "choices" not in data:
